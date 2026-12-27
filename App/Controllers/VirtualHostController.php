@@ -2,82 +2,140 @@
 
 namespace App\Controllers;
 
+use App\Core\Csrf;
+use App\Core\Environment;
+use App\Models\Project;
 use App\Models\VirtualHost;
 use App\Helpers\Functions;
 
 /**
- * Contrôleur pour la gestion des VirtualHosts
+ * Contrôleur pour la gestion des VirtualHosts (partagé XAMPP / WAMP).
  */
 class VirtualHostController
 {
-    /**
-     * Affiche le formulaire de gestion des vhosts
-     */
-    public function index()
+    public function index(): void
     {
         $defaultIp = VirtualHost::getNextAvailableIp();
         $message = '';
+        $messageType = 'success';
         $editVhost = null;
 
-        // Traitement de la suppression
-        if (isset($_GET['delete']) && preg_match('/^127\.0\.0\.([0-9]{1,3})$/', $_GET['delete'])) {
-            $ipToDelete = $_GET['delete'];
-            $redirectTo = $_GET['redirect'] ?? '/vhosts';
-            if (VirtualHost::delete($ipToDelete)) {
-                Functions::redirect($redirectTo);
-            } else {
-                $message = "<div style='color:red'>Impossible de supprimer : fichier non accessible en écriture.</div>";
-            }
-        }
-
         // Préparation pour édition
-        if (isset($_GET['edit']) && preg_match('/^127\.0\.0\.([0-9]{1,3})$/', $_GET['edit'])) {
-            $ipToEdit = $_GET['edit'];
-            $editVhost = VirtualHost::findByIp($ipToEdit);
+        if (isset($_GET['edit']) && VirtualHost::isValidIp((string)$_GET['edit'])) {
+            $port = isset($_GET['port']) ? (int)$_GET['port'] : 80;
+            $editVhost = VirtualHost::findByIpAndPort((string)$_GET['edit'], $port);
         }
 
-        // Message de succès
         if (isset($_GET['success'])) {
-            $message = "<div style='color:green'>Vhost ajouté ou modifié avec succès !</div>";
+            $message = 'VirtualHost enregistré avec succès.';
+            $messageType = 'success';
+        } elseif (isset($_GET['deleted'])) {
+            $message = 'VirtualHost supprimé.';
+            $messageType = 'success';
+        } elseif (isset($_GET['error'])) {
+            $message = (string)$_GET['error'];
+            $messageType = 'error';
         }
 
         $existingVhosts = VirtualHost::getAllDetailed();
+        $env = Environment::summary();
+        $projectFolders = Project::getAll();
+        natcasesort($projectFolders);
 
-        // Charger la vue
+        $projectOptions = [];
+        foreach ($projectFolders as $folder) {
+            $base = $env['htdocs_path'] . '/' . $folder;
+            $hasPublic = is_dir($base . '/public');
+            $projectOptions[] = [
+                'name' => $folder,
+                'path' => $base,
+                'docroot' => $hasPublic ? $base . '/public' : $base,
+                'has_public' => $hasPublic,
+            ];
+        }
+
         Functions::view('pages/vhost_form', [
             'defaultIp' => $defaultIp,
             'message' => $message,
+            'messageType' => $messageType,
             'editVhost' => $editVhost,
             'existingVhosts' => $existingVhosts,
+            'env' => $env,
+            'projectFolders' => array_values($projectFolders),
+            'projectOptions' => $projectOptions,
         ]);
     }
 
-    /**
-     * Traite le formulaire de création/édition
-     */
-    public function store()
+    public function store(): void
     {
         if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
             Functions::redirect('/vhosts');
         }
 
-        $servername = trim($_POST['servername'] ?? '');
-        $documentroot = trim($_POST['documentroot'] ?? '');
-        $ip = trim($_POST['ip'] ?? '');
+        if (!Csrf::verify($_POST['_csrf'] ?? null)) {
+            Functions::redirect('/vhosts?error=' . urlencode('Jeton CSRF invalide. Recharge la page.'));
+        }
+
+        $servername = trim((string)($_POST['servername'] ?? ''));
+        $documentroot = trim((string)($_POST['documentroot'] ?? ''));
+        $ip = trim((string)($_POST['ip'] ?? ''));
+        $port = (int)($_POST['port'] ?? 80);
+        $appEnv = trim((string)($_POST['app_env'] ?? ''));
+        $serveralias = trim((string)($_POST['serveralias'] ?? ''));
         $editMode = isset($_POST['edit_mode']);
+        $originalIp = trim((string)($_POST['original_ip'] ?? ''));
+        $originalPort = (int)($_POST['original_port'] ?? $port);
 
-        if (empty($servername) || empty($documentroot) || empty($ip)) {
-            Functions::redirect('/vhosts?error=missing_fields');
+        if ($servername === '' || $documentroot === '' || $ip === '') {
+            Functions::redirect('/vhosts?error=' . urlencode('Champs obligatoires manquants.'));
         }
 
-        if (!preg_match('/^127\.0\.0\.([0-9]{1,3})$/', $ip)) {
-            Functions::redirect('/vhosts?error=invalid_ip');
-        }
+        $result = VirtualHost::save(
+            $servername,
+            $documentroot,
+            $ip,
+            $editMode,
+            $port,
+            $appEnv,
+            $serveralias,
+            $originalIp,
+            $originalPort
+        );
 
-        if (VirtualHost::save($servername, $documentroot, $ip, $editMode)) {
+        if ($result['ok']) {
             Functions::redirect('/vhosts?success=1');
-        } else {
-            Functions::redirect('/vhosts?error=write_failed');
         }
+
+        Functions::redirect('/vhosts?error=' . urlencode($result['error'] ?? 'Écriture impossible.'));
+    }
+
+    public function delete(): void
+    {
+        if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
+            Functions::redirect('/vhosts');
+        }
+
+        if (!Csrf::verify($_POST['_csrf'] ?? null)) {
+            Functions::redirect('/vhosts?error=' . urlencode('Jeton CSRF invalide.'));
+        }
+
+        $ip = trim((string)($_POST['ip'] ?? ''));
+        $port = (int)($_POST['port'] ?? 80);
+        $redirectTo = (string)($_POST['redirect'] ?? '/vhosts');
+
+        if (!str_starts_with($redirectTo, '/') || str_starts_with($redirectTo, '//')) {
+            $redirectTo = '/vhosts';
+        }
+
+        if (!VirtualHost::isValidIp($ip)) {
+            Functions::redirect('/vhosts?error=' . urlencode('IP invalide.'));
+        }
+
+        if (VirtualHost::delete($ip, $port)) {
+            $sep = str_contains($redirectTo, '?') ? '&' : '?';
+            Functions::redirect($redirectTo . $sep . 'deleted=1');
+        }
+
+        Functions::redirect('/vhosts?error=' . urlencode('Impossible de supprimer ce VirtualHost.'));
     }
 }

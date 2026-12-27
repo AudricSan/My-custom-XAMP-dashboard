@@ -17,7 +17,7 @@ class MonitoringController
     {
         header('Content-Type: application/json');
 
-        $sysInfo = SystemInfo::getAll();
+        $sysInfo = SystemInfo::getAll(false, true);
 
         // Enregistrer le point dans l'historique
         MonitoringHistory::addPoint(

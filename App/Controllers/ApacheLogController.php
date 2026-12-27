@@ -2,39 +2,47 @@
 
 namespace App\Controllers;
 
+use App\Core\Environment;
 use App\Helpers\Functions;
+use App\Models\ApacheLog;
 
 /**
- * Contrôleur pour la visualisation des logs Apache
+ * Contrôleur pour la visualisation des logs Apache et PHP (XAMPP / WAMP).
  */
 class ApacheLogController
 {
-    /**
-     * Affiche la page des logs Apache
-     */
-    public function index()
+    public function index(): void
     {
-        // Chemins des logs Apache (depuis Settings.php)
-        $apacheLogsPath = rtrim(APACHE_LOGS_PATH, '/') . '/';
+        $errorLogFile = Environment::apacheErrorLogFile();
+        $accessLogFile = Environment::apacheAccessLogFile();
+        $phpLogFile = Environment::phpErrorLogFile();
 
-        $errorLogFile = $apacheLogsPath . 'error.log';
-        $accessLogFile = $apacheLogsPath . 'access.log';
+        $logType = (string)($_GET['type'] ?? 'error');
+        $allowedTypes = ['error', 'access', 'php'];
+        if (!in_array($logType, $allowedTypes, true)) {
+            $logType = 'error';
+        }
 
-        // Paramètres de pagination
-        $logType = $_GET['type'] ?? 'error'; // 'error' ou 'access'
-        $lines = isset($_GET['lines']) ? (int)$_GET['lines'] : 10;
-        $lines = max(10, min($lines, 1000)); // Entre 10 et 1000 lignes
+        $lines = isset($_GET['lines']) ? (int)$_GET['lines'] : 50;
+        $lines = max(10, min($lines, 1000));
 
-        // Déterminer quel fichier lire
-        $logFile = $logType === 'access' ? $accessLogFile : $errorLogFile;
+        $logFile = match ($logType) {
+            'access' => $accessLogFile,
+            'php' => $phpLogFile,
+            default => $errorLogFile,
+        };
 
-        // Lire les logs
-        $logContent = $this->readLogFile($logFile, $lines);
-        $fileExists = file_exists($logFile);
-        $fileSize = $fileExists ? $this->formatFileSize(filesize($logFile)) : 'N/A';
+        $allowedDirs = [
+            Environment::apacheLogsPath(),
+            dirname($phpLogFile),
+        ];
 
-        // Passer les données à la vue
-        $data = [
+        $fileExists = is_file($logFile);
+        $logLines = $fileExists ? ApacheLog::tail($logFile, $lines, $allowedDirs) : [];
+        $logContent = array_reverse($logLines);
+        $fileSize = $fileExists ? $this->formatFileSize((int)filesize($logFile)) : 'N/A';
+
+        Functions::view('pages/logs', [
             'logType' => $logType,
             'logContent' => $logContent,
             'lines' => $lines,
@@ -42,51 +50,22 @@ class ApacheLogController
             'fileSize' => $fileSize,
             'errorLogPath' => $errorLogFile,
             'accessLogPath' => $accessLogFile,
-        ];
-
-        Functions::view('pages/logs', $data);
+            'phpLogPath' => $phpLogFile,
+            'stackLabel' => Environment::activeStackLabel(),
+        ]);
     }
 
-    /**
-     * Lit les dernières lignes d'un fichier de log
-     * @param string $filePath Chemin du fichier
-     * @param int $lines Nombre de lignes à lire
-     * @return array Tableau des lignes
-     */
-    private function readLogFile($filePath, $lines = 100)
-    {
-        if (!file_exists($filePath) || !is_readable($filePath)) {
-            return [];
-        }
-
-        // Lire les dernières lignes du fichier
-        $file = @file($filePath);
-        if ($file === false) {
-            return [];
-        }
-
-        // Prendre les dernières N lignes
-        $logLines = array_slice($file, -$lines);
-
-        // Inverser pour avoir les plus récentes en premier
-        return array_reverse($logLines);
-    }
-
-    /**
-     * Formate la taille du fichier en unités lisibles
-     * @param int $bytes Taille en octets
-     * @return string Taille formatée
-     */
-    private function formatFileSize($bytes)
+    private function formatFileSize(int $bytes): string
     {
         if ($bytes >= 1073741824) {
             return number_format($bytes / 1073741824, 2) . ' Go';
-        } elseif ($bytes >= 1048576) {
-            return number_format($bytes / 1048576, 2) . ' Mo';
-        } elseif ($bytes >= 1024) {
-            return number_format($bytes / 1024, 2) . ' Ko';
-        } else {
-            return $bytes . ' octets';
         }
+        if ($bytes >= 1048576) {
+            return number_format($bytes / 1048576, 2) . ' Mo';
+        }
+        if ($bytes >= 1024) {
+            return number_format($bytes / 1024, 2) . ' Ko';
+        }
+        return $bytes . ' octets';
     }
 }

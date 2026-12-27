@@ -275,10 +275,15 @@ body.dark-theme .btn-back:hover {
 
 <div class="services-container">
     <div class="services-header">
-        <h1><?= $icon('settings') ?>Gestion des Services</h1>
-        <a href="<?= BASE_URL ?>/" class="btn-back">
-            <?= $icon('arrow_back') ?> Retour
-        </a>
+        <h1><?= $icon('settings') ?>Gestion des Services <small style="font-size:0.55em;opacity:0.75;">(<?= $e($stackLabel ?? '') ?>)</small></h1>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            <button type="button" class="btn-back" onclick="window.location.reload()">
+                <?= $icon('refresh') ?> Actualiser
+            </button>
+            <a href="<?= BASE_URL ?>/" class="btn-back">
+                <?= $icon('arrow_back') ?> Retour
+            </a>
+        </div>
     </div>
 
     <?php if (!empty($message)): ?>
@@ -305,7 +310,17 @@ body.dark-theme .btn-back:hover {
                 </div>
 
                 <div class="service-actions">
-                    <?php if ($service['status']): ?>
+                    <?php if (!empty($service['win_service'])): ?>
+                        <?php
+                            $svcName = $service['win_service'];
+                            $cmd = ($service['status'] ? 'net stop ' : 'net start ') . $svcName;
+                        ?>
+                        <button type="button"
+                                class="service-btn <?= $service['status'] ? 'btn-stop' : 'btn-start' ?>"
+                                onclick="copyText(<?= htmlspecialchars(json_encode($cmd), ENT_QUOTES, 'UTF-8') ?>, 'Commande')">
+                            <?= $icon('content_copy') ?> Copier « <?= $e($cmd) ?> »
+                        </button>
+                    <?php elseif ($service['status']): ?>
                         <a href="<?= BASE_URL ?>/services?action=stop&service=<?= $e($serviceKey) ?>"
                            class="service-btn btn-stop"
                            onclick="return confirm('Êtes-vous sûr de vouloir arrêter <?= $e($service['name']) ?> ?')">
